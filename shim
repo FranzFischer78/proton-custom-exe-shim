@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+
+# Proton Custom Executable Shim by jrgd
+#
+# Usage: place this file in root of game installation
+#   Set steam launch options to './shim %command%'
+#   Env vars and launch args can be added around
+#   This program generates a single line file 'target'
+#   'target' contains the path to the EXE to be launched
+#   This can be changed to custom EXEs as desired
+#   Simply launch through Steam and play
+#
+# License: MIT - Copyright (c) 2024 jrgd
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+declare -a protonStanza
+
+for argument in "$@"; do
+    protonStanza+=("\"$argument\"")
+done
+
+findLaunchExeEntry() {
+    pre=""
+    for index in "${!protonStanza[@]}"; do
+        if [ -n "$pre" ]; then
+            if [ "${protonStanza[$index]}" == '"waitforexitandrun"' ]; then
+                echo $(($index + 1))
+                return 0
+            else
+                pre=""
+            fi
+        elif echo "${protonStanza[$index]}" | grep -qE '.*/proton$'; then
+            pre="1"
+        fi
+    done
+    echo "-1"
+    return 1
+}
+
+drop() {
+    notify-send "ERROR: target file is empty, please give it a destination"
+    exit 1
+}
+
+entryIndex=$(findLaunchExeEntry)
+if [ "$entryIndex" == "-1" ]; then
+    notify-send "WARN: Couldn't locate proton launch arguments, assuming last argument is game .exe"
+fi
+
+if [ -f "./target" ]; then
+    TARGET=$(cat ./target)
+else
+    echo "${protonStanza[$entryIndex]}" > ./target
+    TARGET="${protonStanza[$entryIndex]}"
+fi
+
+[ -n "$TARGET" ] || drop
+
+TARGET="$(realpath "$TARGET")"
+protonStanza[$entryIndex]="\"$TARGET\""
+
+eval ${protonStanza[*]}
