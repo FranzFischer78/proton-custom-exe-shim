@@ -34,7 +34,7 @@ findLaunchExeEntry() {
             else
                 pre=""
             fi
-        elif echo "${protonStanza[$index]}" | grep -qE '.*/proton$'; then
+        elif echo "${protonStanza[$index]}" | grep -qE '.*/proton"$'; then
             pre="1"
         fi
     done
