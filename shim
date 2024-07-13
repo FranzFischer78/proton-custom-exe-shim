@@ -28,12 +28,29 @@ findLaunchExeEntry() {
     pre=""
     for index in "${!protonStanza[@]}"; do
         if [ -n "$pre" ]; then
-            if [ "${protonStanza[$index]}" == '"waitforexitandrun"' ]; then
-                echo $(($index + 1))
+            case "${protonStanza[$index]}" in
+              '"waitforexitandrun"')
+                ;&
+              '"run"')
+                echo $((index + 1))
                 return 0
-            else
+                ;;
+              '"runinprefix"')
+                notify-send -u critical "ERROR" "Proton verb 'runinprefix' not currently supported."
+                return 1
+                ;;
+              '"destroyprefix"')
+                ;&
+              '"getcompatpath"')
+                ;&
+              '"getnativepath"')
+                notify-send -u critical "ERROR" "Proton verb '${protonStanza[$index]}' not supported."
+                return 1
+                ;;
+              *)
                 pre=""
-            fi
+                ;;
+            esac
         elif echo "${protonStanza[$index]}" | grep -qE '.*/proton"$'; then
             pre="1"
         fi
@@ -43,13 +60,13 @@ findLaunchExeEntry() {
 }
 
 drop() {
-    notify-send "ERROR: target file is empty, please give it a destination"
+    notify-send -u critical "ERROR" "File 'target' is empty; please give it a destination."
     exit 1
 }
 
 entryIndex=$(findLaunchExeEntry)
 if [ "$entryIndex" == "-1" ]; then
-    notify-send "WARN: Couldn't locate proton launch arguments, assuming last argument is game .exe"
+    notify-send -u normal "WARN" "Couldn't locate proton launch arguments; assuming last argument is game .exe"
 fi
 
 if [ -f "./target" ]; then
