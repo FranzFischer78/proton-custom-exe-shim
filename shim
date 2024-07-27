@@ -72,8 +72,8 @@ fi
 if [ -f "./target" ]; then
     TARGET=$(cat ./target)
 else
-    echo "${protonStanza[$entryIndex]}" > ./target
-    TARGET="${protonStanza[$entryIndex]}"
+    TARGET="${protonStanza[$entryIndex]:1:-1}"
+    echo "$TARGET" > ./target
 fi
 
 [ -n "$TARGET" ] || drop
