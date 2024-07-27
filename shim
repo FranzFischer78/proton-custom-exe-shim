@@ -78,7 +78,12 @@ fi
 
 [ -n "$TARGET" ] || drop
 
-TARGET="$(realpath "$TARGET")"
+TARGET="$(realpath "$TARGET" 2>/dev/null)"
+if [ $? -ne 0 ] || [ ! -f "$TARGET" ]; then
+    notify-send -u critical "ERROR" "File 'target' contains invalid or nonexistent file path."
+    exit 1
+fi
+
 protonStanza[$entryIndex]="\"$TARGET\""
 
 eval ${protonStanza[*]}
