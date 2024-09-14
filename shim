@@ -19,12 +19,29 @@
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 declare -a protonStanza
-
 for argument in "$@"; do
     protonStanza+=("\"$argument\"")
 done
 
-findLaunchExeEntry() {
+fail() {
+    declare failureString=(
+        "File 'target' is empty; please give it a destination."
+        "File 'target' contains invalid or nonexistent file path."
+        "Couldn't locate proton launch arguments"
+        "Proton verb ':VAR:' not supported."
+        "Proton verb ':VAR:' not currently supported."
+    )
+    notify-send -u critical "ERROR" "$(echo ${failureString[$1]/:VAR:/$2})"
+    exit 1
+}
+
+warn() {
+    declare warningString=(
+    )
+    notify-send -u normal "WARN" "$(echo ${warningString[$1]/:VAR:/$2})"
+}
+
+exeRef() {
     pre=""
     for index in "${!protonStanza[@]}"; do
         if [ -n "$pre" ]; then
@@ -32,20 +49,18 @@ findLaunchExeEntry() {
               '"waitforexitandrun"')
                 ;&
               '"run"')
-                echo $((index + 1))
+                export entryIndex=$((index + 1))
                 return 0
                 ;;
               '"runinprefix"')
-                notify-send -u critical "ERROR" "Proton verb 'runinprefix' not currently supported."
-                return 1
+                fail 4 "${protonStanza[$index]}"
                 ;;
               '"destroyprefix"')
                 ;&
               '"getcompatpath"')
                 ;&
               '"getnativepath"')
-                notify-send -u critical "ERROR" "Proton verb '${protonStanza[$index]}' not supported."
-                return 1
+                fail 3 "${protonStanza[$index]}"
                 ;;
               *)
                 pre=""
@@ -55,35 +70,62 @@ findLaunchExeEntry() {
             pre="1"
         fi
     done
-    echo "-1"
+    export entryIndex="-1"
     return 1
 }
 
-drop() {
-    notify-send -u critical "ERROR" "File 'target' is empty; please give it a destination."
-    exit 1
+winPath() {
+    echo $(eval ${protonStanza[$(($entryIndex - 2))]} "getcompatpath" "$1")
 }
 
-entryIndex=$(findLaunchExeEntry)
-if [ "$entryIndex" == "-1" ]; then
-    notify-send -u normal "WARN" "Couldn't locate proton launch arguments; assuming last argument is game .exe"
-fi
+genLaunch() {
+    if [ -z "$entryIndex" ] || [ "$entryIndex" == "-1" ]; then fail 2; fi
 
-if [ -f "./target" ]; then
-    TARGET=$(cat ./target)
-else
-    TARGET="${protonStanza[$entryIndex]:1:-1}"
-    echo "$TARGET" > ./target
-fi
+    if [ -f "./target" ]; then
+        readarray -t targetfile < ./target
+    else
+        declare targetfile=("${protonStanza[$entryIndex]:1:-1}")
+        echo ${targetfile[0]} > ./target
+    fi
 
-[ -n "$TARGET" ] || drop
+    if [ "$(echo ${#targetfile[*]})" -eq "0" ]; then fail 0; fi
 
-TARGET="$(realpath "$TARGET" 2>/dev/null)"
-if [ $? -ne 0 ] || [ ! -f "$TARGET" ]; then
-    notify-send -u critical "ERROR" "File 'target' contains invalid or nonexistent file path."
-    exit 1
-fi
+    declare absoluteTargets
+    for entry in "${targetfile[@]}"; do
+        absoluteTargets+=("$(realpath "$entry" 2>/dev/null)")
+    done
 
-protonStanza[$entryIndex]="\"$TARGET\""
+    declare vb=("Dim s" "Set s = CreateObject(\"WScript.Shell\")")
+    for arg in "${absoluteTargets[@]:1}"; do
+        vb+=("s.Run \"$(winPath "$arg")\", 0, FALSE")
+    done
+    vb+=(
+            "s.Run \"$(winPath "${absoluteTargets[0]}")\", 8, TRUE"
+    )
 
-eval ${protonStanza[*]}
+    newsum=$(printf "%s\r\n" "${vb[@]}" | md5sum - | sed 's/  -//')
+    if [ -f "./.exec.vbs" ]; then
+        filesum=$(cat "./.exec.vbs" | md5sum - | sed 's/  -//')
+        if [ "$newsum" != "$filesum" ]; then
+            echo "Updating launcher VBScript"
+            printf "%s\r\n" "${vb[@]}" > ./.exec.vbs
+        fi
+    else
+        printf "%s\r\n" "${vb[@]}" > ./.exec.vbs
+    fi
+
+}
+
+execute() {
+    if [ -z "$entryIndex" ] || [ "$entryIndex" == "-1" ]; then fail 2; fi
+    #protonStanza[$entryIndex]="\"cscript.exe $(winPath "$(dirname $0)/.exec.vbs")\""
+    protonStanza[$entryIndex]="cmd.exe"
+    echo "\"cscript.exe $(winPath "$(dirname $0)/.exec.vbs")\""
+    echo ${protonStanza[*]}
+    eval ${protonStanza[*]}
+
+}
+
+exeRef
+genVBS
+execute
