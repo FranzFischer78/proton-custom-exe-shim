@@ -19,18 +19,14 @@
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 execute() {
-    #if [ -z "$entryIndex" ] || [ "$entryIndex" == "-1" ]; then fail 2; fi
-    #protonStanza[$entryIndex]="\"cscript.exe $(winPath "$(dirname $0)/.exec.vbs")\""
-    #protonStanza[$entryIndex]="\"cmd.exe\" \"/C\" \"$(winPath ./.exec.bat)\""
-    #echo ${protonStanza[*]}
-    #eval ${protonStanza[*]}
-
-    #mapfile -t runnables < $(cat "$2")
-    #for x in ${runnables[@]}; do
-
+    eval "$1" & hookpid=$! # FIX THE RACE CONDITION BY MONITORING LAUNCH OF PROTON
+    for arg in "${@:2}"; do
+        eval "$arg" &
+    done
+    #tail -f --pid $hookpid /proc/$hookpid/fd/1 # FIX HOOKING ONTO STDOUT
 }
 
-[ "$1" == "execute" ] && execute
+[ "$1" == "execute" ] && execute "${@:2}"
 
 declare -a protonStanza
 for argument in "$@"; do
@@ -63,7 +59,6 @@ search() {
 }
 
 dissect() {
-    echo "${protonStanza[@]}"
     stage=0
     for index in "${!protonStanza[@]}"; do
         case "${stage}" in
@@ -148,7 +143,7 @@ tinker() {
 
     primaryTarget=$(realpath "${targetfile[0]}" 2>/dev/null) || fail 1 "1"
     primartyTarget="\"$primaryTarget\""
-    declare -a targets=("\"${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))} $primaryTarget\"")
+    declare -a targets=("'${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))} $primaryTarget'")
 
     declare pre=(${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))})
     if [ "$runType" == "waitforexitandrun" ]; then
@@ -160,7 +155,7 @@ tinker() {
     for entry in "${targetfile[@]:1}"; do
         entry=$(realpath "$entry" 2>/dev/null) || fail 1 "$index"
         entry="\"$entry\""
-        targets+=("\"${pre[@]} $entry\"")
+        targets+=("'${pre[@]} $entry'")
         let "index++"
     done
 
@@ -169,7 +164,6 @@ tinker() {
     launchStanza+=("\"$(dirname $0)/$(basename $0)\"" "\"execute\"" ${targets[@]})
 }
 
-
-
 dissect && tinker
 echo "${launchStanza[@]}"
+eval "${launchStanza[@]}"
