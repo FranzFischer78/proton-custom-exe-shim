@@ -18,18 +18,35 @@
 #
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+execute() {
+    #if [ -z "$entryIndex" ] || [ "$entryIndex" == "-1" ]; then fail 2; fi
+    #protonStanza[$entryIndex]="\"cscript.exe $(winPath "$(dirname $0)/.exec.vbs")\""
+    #protonStanza[$entryIndex]="\"cmd.exe\" \"/C\" \"$(winPath ./.exec.bat)\""
+    #echo ${protonStanza[*]}
+    #eval ${protonStanza[*]}
+
+    #mapfile -t runnables < $(cat "$2")
+    #for x in ${runnables[@]}; do
+
+}
+
+[ "$1" == "execute" ] && execute
+
 declare -a protonStanza
 for argument in "$@"; do
-    protonStanza+=("\"$argument\"")
+    protonStanza+=("$argument")
 done
+declare -a launchStanza
 
 fail() {
     declare failureString=(
-        "File 'target' is empty; please give it a destination."
-        "File 'target' contains invalid or nonexistent file path."
+        "File 'target' contains no targets."
+        "File 'target' contains an invalid target path (line :VAR:)."
         "Couldn't locate proton launch arguments"
+        "Proton verb ':VAR:' should not appear as default launch arguments."
         "Proton verb ':VAR:' not supported."
-        "Proton verb ':VAR:' not currently supported."
+        "Proton verb ':VAR:' unknown to shim."
+        "Proton verb inconsistent in source execution."
     )
     notify-send -u critical "ERROR" "$(echo ${failureString[$1]/:VAR:/$2})"
     exit 1
@@ -41,91 +58,118 @@ warn() {
     notify-send -u normal "WARN" "$(echo ${warningString[$1]/:VAR:/$2})"
 }
 
-exeRef() {
-    pre=""
+search() {
+    echo ${protonStanza[$index]} | grep -qE "$1" && return 0 || return 1
+}
+
+dissect() {
+    echo "${protonStanza[@]}"
+    stage=0
     for index in "${!protonStanza[@]}"; do
-        if [ -n "$pre" ]; then
-            case "${protonStanza[$index]}" in
-              '"waitforexitandrun"')
-                ;&
-              '"run"')
-                export entryIndex=$((index + 1))
-                return 0
-                ;;
-              '"runinprefix"')
-                fail 4 "${protonStanza[$index]}"
-                ;;
-              '"destroyprefix"')
-                ;&
-              '"getcompatpath"')
-                ;&
-              '"getnativepath"')
-                fail 3 "${protonStanza[$index]}"
-                ;;
-              *)
-                pre=""
-                ;;
-            esac
-        elif echo "${protonStanza[$index]}" | grep -qE '.*/proton"$'; then
-            pre="1"
-        fi
+        case "${stage}" in
+          '0')
+            search '.+reaper$' && iReaperB=$index && stage=1
+            ;;
+          '1')
+            search '^--$' && iReaperE=$index && stage=2
+            ;;
+          '2')
+            search '.+steam-launch-wrapper$' && iLaunchWrapperB=$index && stage=3
+            ;;
+          '3')
+            search '^--$' && iLaunchWrapperE=$index && stage=4
+            ;;
+          '4')
+            search '.+entry-point$' && iEntrypointB=$index && stage=5
+            ;;
+          '5')
+            search '^--verb=.+' && iEntrypointV=$index && stage=6
+            ;;
+          '6')
+            search '^--$' && iEntrypointE=$index && stage=7
+            ;;
+          '7')
+            search '.+/proton$' && iProtonB=$index && stage=8
+            ;;
+          '8')
+            search '(.*run|.+prefix|.+path)$' && iProtonV=$index
+            ;&
+          'Complete')
+            iProtonE=$((${#protonStanza[@]} - 1))
+            stage=-1
+            ;;
+          *)
+            ;;
+        esac
     done
-    export entryIndex="-1"
-    return 1
+    if [ "$stage" -eq "-1" ]; then
+        case "${protonStanza[$iProtonV]}" in
+          'waitforexitandrun')
+            ;&
+          'run')
+            echo ${protonStanza[$iEntrypointV]} | grep -qE ".+${protonStanza[$iProtonV]}$"
+            status=$?
+            [ "$status" -ne "0" ] && fail 6
+            runType="${protonStanza[$iProtonV]}"
+            ;;
+          'runinprefix')
+            fail 4 "${protonStanza[$iProtonV]}"
+            ;;
+          'destroyprefix')
+            ;&
+          'getcompatpath')
+            ;&
+          'getnativepath')
+            fail 3 "${protonStanza[$iProtonV]}"
+            ;;
+          *)
+            fail 5 "${protonStanza[$iProtonV]}"
+            ;;
+        esac
+    else
+        return 1
+    fi
+    return 0
 }
 
-winPath() {
-    echo $(eval ${protonStanza[$(($entryIndex - 2))]} "getcompatpath" "$1")
-}
-
-genLaunch() {
-    if [ -z "$entryIndex" ] || [ "$entryIndex" == "-1" ]; then fail 2; fi
-
+tinker() {
     if [ -f "./target" ]; then
-        readarray -t targetfile < ./target
+        mapfile -t targetfile < ./target
     else
-        declare targetfile=("${protonStanza[$entryIndex]:1:-1}")
-        echo ${targetfile[0]} > ./target
+        declare targetfile=("${protonStanza[$iProtonE]}")
+        echo ${targetfile[@]} > ./target
     fi
 
-    if [ "$(echo ${#targetfile[*]})" -eq "0" ]; then fail 0; fi
+    [ "$(echo ${#targetfile[*]})" -eq "0" ] && fail 0
 
-    declare absoluteTargets
-    for entry in "${targetfile[@]}"; do
-        absoluteTargets+=("$(realpath "$entry" 2>/dev/null)")
+    for id in "${!protonStanza[@]}"; do
+        protonStanza[$id]="\"${protonStanza[$id]}\""
     done
 
-    declare vb=("Dim s" "Set s = CreateObject(\"WScript.Shell\")")
-    for arg in "${absoluteTargets[@]:1}"; do
-        vb+=("s.Run \"$(winPath "$arg")\", 0, FALSE")
-    done
-    vb+=(
-            "s.Run \"$(winPath "${absoluteTargets[0]}")\", 8, TRUE"
-    )
+    primaryTarget=$(realpath "${targetfile[0]}" 2>/dev/null) || fail 1 "1"
+    primartyTarget="\"$primaryTarget\""
+    declare -a targets=("\"${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))} $primaryTarget\"")
 
-    newsum=$(printf "%s\r\n" "${vb[@]}" | md5sum - | sed 's/  -//')
-    if [ -f "./.exec.vbs" ]; then
-        filesum=$(cat "./.exec.vbs" | md5sum - | sed 's/  -//')
-        if [ "$newsum" != "$filesum" ]; then
-            echo "Updating launcher VBScript"
-            printf "%s\r\n" "${vb[@]}" > ./.exec.vbs
-        fi
-    else
-        printf "%s\r\n" "${vb[@]}" > ./.exec.vbs
+    declare pre=(${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))})
+    if [ "$runType" == "waitforexitandrun" ]; then
+        for id in "${!pre[@]}"; do
+            pre[$id]=$(echo ${pre[$id]} | sed 's/waitforexitand//')
+        done
     fi
+    index=2
+    for entry in "${targetfile[@]:1}"; do
+        entry=$(realpath "$entry" 2>/dev/null) || fail 1 "$index"
+        entry="\"$entry\""
+        targets+=("\"${pre[@]} $entry\"")
+        let "index++"
+    done
 
+    launchStanza+=("${protonStanza[@]:$iReaperB:$(($iReaperE - $iReaperB + 1))}")
+    launchStanza+=("${protonStanza[@]:$iLaunchWrapperB:$(($iLaunchWrapperE - $iLaunchWrapperB + 1))}")
+    launchStanza+=("\"$(dirname $0)/$(basename $0)\"" "\"execute\"" ${targets[@]})
 }
 
-execute() {
-    if [ -z "$entryIndex" ] || [ "$entryIndex" == "-1" ]; then fail 2; fi
-    #protonStanza[$entryIndex]="\"cscript.exe $(winPath "$(dirname $0)/.exec.vbs")\""
-    protonStanza[$entryIndex]="cmd.exe"
-    echo "\"cscript.exe $(winPath "$(dirname $0)/.exec.vbs")\""
-    echo ${protonStanza[*]}
-    eval ${protonStanza[*]}
 
-}
 
-exeRef
-genVBS
-execute
+dissect && tinker
+echo "${launchStanza[@]}"
