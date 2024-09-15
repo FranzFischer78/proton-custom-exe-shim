@@ -18,22 +18,6 @@
 #
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-execute() {
-    eval "$1" & hookpid=$! # FIX THE RACE CONDITION BY MONITORING LAUNCH OF PROTON
-    for arg in "${@:2}"; do
-        eval "$arg" &
-    done
-    #tail -f --pid $hookpid /proc/$hookpid/fd/1 # FIX HOOKING ONTO STDOUT
-}
-
-[ "$1" == "execute" ] && execute "${@:2}"
-
-declare -a protonStanza
-for argument in "$@"; do
-    protonStanza+=("$argument")
-done
-declare -a launchStanza
-
 fail() {
     declare failureString=(
         "File 'target' contains no targets."
@@ -43,16 +27,50 @@ fail() {
         "Proton verb ':VAR:' not supported."
         "Proton verb ':VAR:' unknown to shim."
         "Proton verb inconsistent in source execution."
+        "Detection for healthy launch timed out."
     )
     notify-send -u critical "ERROR" "$(echo ${failureString[$1]/:VAR:/$2})"
     exit 1
 }
 
-warn() {
-    declare warningString=(
-    )
-    notify-send -u normal "WARN" "$(echo ${warningString[$1]/:VAR:/$2})"
+execute() {
+    eval "$1" & hookpid=$!
+    refpid="$hookpid"
+    stage=0
+    declare -a matches=("srt-bwrap" "pressure-vessel" "python3")
+    for ((counter=120; counter > 0; counter--)); do
+        success="false"
+        next="$(ps -o pid --ppid $refpid | grep -v 'PID' | xargs)"
+        for entry in ${next[@]}; do
+            if [ "$(cat /proc/$entry/comm)" == "${matches[$stage]}" ]; then
+                refpid="$next"
+                success="true"
+                break 1
+            fi
+        done
+        if [ "$success" == "true" ]; then
+            let "stage++"
+            let "counter++"
+            [ "$stage" -eq "3" ] && break
+        else
+            sleep 0.5
+        fi
+    done
+    [ "$stage" -ne "3" ] && kill -9 "$hookpid" && fail 7
+    for arg in "${@:2}"; do
+        eval "$arg" &
+    done
+    #tail -f --pid $hookpid /proc/$hookpid/fd/1 # FIX HOOKING ONTO STDOUT
+    exit 0
 }
+
+[ "$1" == "execute" ] && execute "${@:2}"
+
+declare -a protonStanza launchStanza
+for argument in "$@"; do
+    protonStanza+=("$argument")
+done
+#declare -a launchStanza
 
 search() {
     echo ${protonStanza[$index]} | grep -qE "$1" && return 0 || return 1
@@ -122,6 +140,7 @@ dissect() {
             ;;
         esac
     else
+        fail 2
         return 1
     fi
     return 0
@@ -165,5 +184,4 @@ tinker() {
 }
 
 dissect && tinker
-echo "${launchStanza[@]}"
 eval "${launchStanza[@]}"
