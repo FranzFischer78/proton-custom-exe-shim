@@ -70,7 +70,6 @@ declare -a protonStanza launchStanza
 for argument in "$@"; do
     protonStanza+=("$argument")
 done
-#declare -a launchStanza
 
 search() {
     echo ${protonStanza[$index]} | grep -qE "$1" && return 0 || return 1
@@ -150,7 +149,7 @@ tinker() {
     if [ -f "./target" ]; then
         mapfile -t targetfile < ./target
     else
-        declare targetfile=("${protonStanza[$iProtonE]}")
+        declare targetfile=("${protonStanza[$(($iProtonV + 1))]}")
         echo ${targetfile[@]} > ./target
     fi
 
@@ -161,8 +160,8 @@ tinker() {
     done
 
     primaryTarget=$(realpath "${targetfile[0]}" 2>/dev/null) || fail 1 "1"
-    primartyTarget="\"$primaryTarget\""
-    declare -a targets=("'${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))} $primaryTarget'")
+    primaryTarget="\"$primaryTarget\""
+    declare -a targets=("'${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))} $primaryTarget ${protonStanza[@]:$((iProtonV + 2))}'")
 
     declare pre=(${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))})
     if [ "$runType" == "waitforexitandrun" ]; then
