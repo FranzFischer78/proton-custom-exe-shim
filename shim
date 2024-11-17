@@ -34,6 +34,7 @@ fail() {
 }
 
 execute() {
+    set -m # enable BASH job control
     eval "$1" & hookpid=$!
     refpid="$hookpid"
     stage=0
@@ -60,7 +61,8 @@ execute() {
     for arg in "${@:2}"; do
         eval "$arg" &
     done
-    #tail -f --pid $hookpid /proc/$hookpid/fd/1 # FIX HOOKING ONTO STDOUT
+
+    fg 1
     exit 0
 }
 
@@ -80,16 +82,36 @@ dissect() {
     for index in "${!protonStanza[@]}"; do
         case "${stage}" in
           '0')
-            search '.+reaper$' && iReaperB=$index && stage=1
+            if search '.+reaper$'; then
+                iReaperB=$index
+                stage=1
+                fork=false
+            elif search '.+steam-launch-wrapper$'; then
+                iLaunchWrapperB=$index
+                stage=1
+                fork=true
+            fi
             ;;
           '1')
-            search '^--$' && iReaperE=$index && stage=2
+            if $fork; then
+                search '^--$' && iLaunchWrapperE=$index && stage=2
+            else
+                search '^--$' && iReaperE=$index && stage=2
+            fi
             ;;
           '2')
-            search '.+steam-launch-wrapper$' && iLaunchWrapperB=$index && stage=3
+            if $fork; then
+                search '.+reaper$' && iReaperB=$index && stage=3
+            else
+                search '.+steam-launch-wrapper$' && iLaunchWrapperB=$index && stage=3
+            fi
             ;;
           '3')
-            search '^--$' && iLaunchWrapperE=$index && stage=4
+            if $fork; then
+                search '^--$' && iReaperE=$index && stage=4
+            else
+                search '^--$' && iLaunchWrapperE=$index && stage=4
+            fi
             ;;
           '4')
             search '.+entry-point$' && iEntrypointB=$index && stage=5
@@ -179,7 +201,7 @@ tinker() {
 
     launchStanza+=("${protonStanza[@]:$iReaperB:$(($iReaperE - $iReaperB + 1))}")
     launchStanza+=("${protonStanza[@]:$iLaunchWrapperB:$(($iLaunchWrapperE - $iLaunchWrapperB + 1))}")
-    launchStanza+=("\"$(dirname $0)/$(basename $0)\"" "\"execute\"" ${targets[@]})
+    launchStanza+=("\"$(dirname "$0")/$(basename "$0")\"" "\"execute\"" ${targets[@]})
 }
 
 dissect && tinker
