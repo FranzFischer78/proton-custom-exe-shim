@@ -37,7 +37,7 @@ execute() {
     set -m # enable BASH job control
     eval "$1" & hookpid=$!
     refpid="$hookpid"
-    stage=0
+    local stage=0
     declare -a matches=("srt-bwrap" "pressure-vessel" "python3")
     for ((counter=120; counter > 0; counter--)); do
         success="false"
@@ -68,17 +68,144 @@ execute() {
 
 [ "$1" == "execute" ] && execute "${@:2}"
 
-declare -a protonStanza launchStanza
+declare -a stanza launchStanza
 for argument in "$@"; do
-    protonStanza+=("$argument")
+    stanza+=("$argument")
 done
 
-search() {
-    echo ${protonStanza[$index]} | grep -qE "$1" && return 0 || return 1
+find() {
+    echo ${stanza[$index]} | grep -qE "$1" && return 0 || return 1
 }
 
-dissect() {
-    stage=0
+slice() {
+    local mode=""
+    local stage=0
+    local state=a
+
+    for index in "${!stanza[@]}"; do
+        case "${stage}" in
+          '0')
+            # Locate pre-launch bounds
+            # also locate bounds of reaper and steam launch commands in case of importance
+
+            # if Steam APPID becomes important for some reason, it should be checked for in stage 0
+            case "${state}" in
+              'a')
+                if find '.+reaper$'; then
+                    BeginLaunchPre=$index
+                    BeginReaper=$index
+                    state="b"
+                elif find '.+steam-launch-wrapper$'; then
+                    BeginLaunchPre=$index
+                    BeginSteamLaunch=$index
+                    state="c"
+                fi
+                ;;
+
+              'b')
+                find '^--$' && EndReaper=$index && state="d"
+                ;;
+
+              'c')
+                find '^--$' && EndSteamLaunch=$index && state="e"
+                ;;
+
+              'd')
+                find '.+steam-launch-wrapper$' && BeginSteamLaunch=$index && state="f"
+                ;;
+
+              'e')
+                find '.+reaper$' && BeginReaper=$index && state="g"
+                ;;
+
+              'f')
+                find '^--$' && EndSteamLaunch=$index && EndLaunchPre=$index && stage=1 && state="a"
+                ;;
+
+              'g')
+                find '^--$' && EndReaper=$index && EndLaunchPre=$index && state=1 && state="a"
+                ;;
+            esac
+            ;;
+          '1')
+            # Determine whether proton or SLR launch and set bounds
+            # Ensure setting return state based on what SLR runtime or if Proton is used
+            # 0 = proton, -1 = SLR legacy, <=-2 = SLR 1 on 2+, 1 = unknown SLR, >=2 = SLR 2+
+
+            case "${state}" in
+              'a')
+                if find '.+_v2-entry-point$'; then
+                    BeginEntry=$index
+                    BeginLaunch=$index
+                    state="b"
+
+                    # detect runtime host version
+
+                    find 'soldier'"'"'\/_v2-entry-point$' && mode=2 ||
+                    find 'sniper'"'"'\/_v2-entry-point$' && mode=3 ||
+                    mode=1
+
+                elif find '.+scout-legacy$'; then
+                    BeginEntry=$index
+                    EndEntry=$index
+                    BeginLaunch=$index
+                    EndLaunch=$index
+                    Target=$(($index + 1))
+                    mode=-1
+                    stage=2
+                fi
+                ;;
+              'b')
+                find '^--$' && EndEntry=$index && state="c"
+                ;;
+              'c')
+              # sort out proton from, slr, scout-on-x forward-compatibiltiy
+                if find '.+\/proton$'; then
+                    mode=0
+                    state="d"
+                    BeginWrapper=$index
+                elif find '.+\/scout-on-[a-z]+(-entry-point-v2)?$'; then
+                    mode=$(($mode * -1))
+                    state="e"
+                    BeginWrapper=$index
+                else
+                    Target=$(($index + 1))
+                    stage=2
+                fi
+                ;;
+              'd')
+                case "${i}" in
+                  'waitforexitandrun')
+                    ;&
+                  'run')
+                    ProtonVerb="$index"
+                    ;;
+                  'runinprefix')
+                    fail 4 "$index"
+                    ;;
+                  *)
+                    fail 5 "$index"
+                    ;;
+                esac
+                EndWrapper=$index
+                Target=$(($index + 1))
+                stage=2
+                ;;
+              'e')
+                find '^--$' && EndWrapper=$index && Target=$(($index + 1)) && stage=2
+                ;;
+            esac
+            ;;
+          '2')
+            return $mode
+            ;;
+        esac
+    done
+
+    fail 2
+}
+
+: ' OLD
     for index in "${!protonStanza[@]}"; do
         case "${stage}" in
           '0')
@@ -136,6 +263,7 @@ dissect() {
             ;;
         esac
     done
+
     if [ "$stage" -eq "-1" ]; then
         case "${protonStanza[$iProtonV]}" in
           'waitforexitandrun')
@@ -166,6 +294,7 @@ dissect() {
     fi
     return 0
 }
+'
 
 tinker() {
     if [ -f "./target" ]; then
