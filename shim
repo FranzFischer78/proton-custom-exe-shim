@@ -103,27 +103,43 @@ slice() {
                 ;;
 
               'b')
-                find '^--$' && EndReaper=$index && state="d"
+                find '^--$' &&
+                EndReaper=$index &&
+                state="d"
                 ;;
 
               'c')
-                find '^--$' && EndSteamLaunch=$index && state="e"
+                find '^--$' &&
+                EndSteamLaunch=$index &&
+                state="e"
                 ;;
 
               'd')
-                find '.+steam-launch-wrapper$' && BeginSteamLaunch=$index && state="f"
+                find '.+steam-launch-wrapper$' &&
+                BeginSteamLaunch=$index &&
+                state="f"
                 ;;
 
               'e')
-                find '.+reaper$' && BeginReaper=$index && state="g"
+                find '.+reaper$' &&
+                BeginReaper=$index &&
+                state="g"
                 ;;
 
               'f')
-                find '^--$' && EndSteamLaunch=$index && EndLaunchPre=$index && stage=1 && state="a"
+                find '^--$' &&
+                EndSteamLaunch=$index &&
+                EndLaunchPre=$index &&
+                stage=1 &&
+                tate="a"
                 ;;
 
               'g')
-                find '^--$' && EndReaper=$index && EndLaunchPre=$index && state=1 && state="a"
+                find '^--$' &&
+                EndReaper=$index &&
+                EndLaunchPre=$index &&
+                state=1 &&
+                state="a"
                 ;;
             esac
             ;;
@@ -140,7 +156,6 @@ slice() {
                     state="b"
 
                     # detect runtime host version
-
                     find 'soldier'"'"'\/_v2-entry-point$' && mode=2 ||
                     find 'sniper'"'"'\/_v2-entry-point$' && mode=3 ||
                     mode=1
@@ -156,24 +171,34 @@ slice() {
                 fi
                 ;;
               'b')
-                find '^--$' && EndEntry=$index && state="c"
+                # obtain entry verb location
+                find '^--verb=(waitforexitand)?run$' &&
+                EntryVerb=$index &&
+                state="c"
                 ;;
               'c')
-              # sort out proton from, slr, scout-on-x forward-compatibiltiy
+                find '^--$' &&
+                EndEntry=$index &&
+                EndLaunch=$index &&
+                state="d"
+                ;;
+              'd')
+                # sort out proton from, slr, scout-on-x forward-compatibiltiy
                 if find '.+\/proton$'; then
                     mode=0
-                    state="d"
-                    BeginWrapper=$index
+                    state="e"
+                    BeginRunner=$index
                 elif find '.+\/scout-on-[a-z]+(-entry-point-v2)?$'; then
                     mode=$(($mode * -1))
-                    state="e"
-                    BeginWrapper=$index
+                    state="f"
+                    BeginRunner=$index
                 else
                     Target=$(($index + 1))
                     stage=2
                 fi
                 ;;
-              'd')
+              'e')
+                # filter out relevant proton verbs
                 case "${i}" in
                   'waitforexitandrun')
                     ;&
@@ -187,12 +212,17 @@ slice() {
                     fail 5 "$index"
                     ;;
                 esac
-                EndWrapper=$index
+                EndRunner=$index
+                EndLaunch=$index
                 Target=$(($index + 1))
                 stage=2
                 ;;
-              'e')
-                find '^--$' && EndWrapper=$index && Target=$(($index + 1)) && stage=2
+              'f')
+                find '^--$' &&
+                EndRunner=$index &&
+                EndLaunch=$index &&
+                Target=$(($index + 1)) &&
+                stage=2
                 ;;
             esac
             ;;
@@ -202,136 +232,84 @@ slice() {
         esac
     done
 
-    fail 2
+    fail 2 # fail if mode was not returned (reaching stage 2)
 }
 
-: ' OLD
-    for index in "${!protonStanza[@]}"; do
-        case "${stage}" in
-          '0')
-            if search '.+reaper$'; then
-                iReaperB=$index
-                stage=1
-                fork=false
-            elif search '.+steam-launch-wrapper$'; then
-                iLaunchWrapperB=$index
-                stage=1
-                fork=true
-            fi
-            ;;
-          '1')
-            if $fork; then
-                search '^--$' && iLaunchWrapperE=$index && stage=2
-            else
-                search '^--$' && iReaperE=$index && stage=2
-            fi
-            ;;
-          '2')
-            if $fork; then
-                search '.+reaper$' && iReaperB=$index && stage=3
-            else
-                search '.+steam-launch-wrapper$' && iLaunchWrapperB=$index && stage=3
-            fi
-            ;;
-          '3')
-            if $fork; then
-                search '^--$' && iReaperE=$index && stage=4
-            else
-                search '^--$' && iLaunchWrapperE=$index && stage=4
-            fi
-            ;;
-          '4')
-            search '.+entry-point$' && iEntrypointB=$index && stage=5
-            ;;
-          '5')
-            search '^--verb=.+' && iEntrypointV=$index && stage=6
-            ;;
-          '6')
-            search '^--$' && iEntrypointE=$index && stage=7
-            ;;
-          '7')
-            search '.+/proton$' && iProtonB=$index && stage=8
-            ;;
-          '8')
-            search '(.*run|.+prefix|.+path)$' && iProtonV=$index
-            ;&
-          'Complete')
-            iProtonE=$((${#protonStanza[@]} - 1))
-            stage=-1
-            ;;
-          *)
-            ;;
-        esac
-    done
-
-    if [ "$stage" -eq "-1" ]; then
-        case "${protonStanza[$iProtonV]}" in
-          'waitforexitandrun')
-            ;&
-          'run')
-            echo ${protonStanza[$iEntrypointV]} | grep -qE ".+${protonStanza[$iProtonV]}$"
-            status=$?
-            [ "$status" -ne "0" ] && fail 6
-            runType="${protonStanza[$iProtonV]}"
-            ;;
-          'runinprefix')
-            fail 4 "${protonStanza[$iProtonV]}"
-            ;;
-          'destroyprefix')
-            ;&
-          'getcompatpath')
-            ;&
-          'getnativepath')
-            fail 3 "${protonStanza[$iProtonV]}"
-            ;;
-          *)
-            fail 5 "${protonStanza[$iProtonV]}"
-            ;;
-        esac
-    else
-        fail 2
-        return 1
-    fi
-    return 0
+wrap() {
+    echo "\"$@\""
 }
-'
+
+filteredTarget() {
+    local t=$(realpath "${targets[$1]}" 2>/dev/null) || fail 1 "$id"
+    t=$(wrap $t)
+    echo "$t ${targetargs[$1]}"
+}
 
 tinker() {
-    if [ -f "./target" ]; then
-        mapfile -t targetfile < ./target
+    # rewrite targetfile handling to be line at a time
+    declare -a targets=()
+    declare -a targetargs=()
+    local index=0
+    if [ -f "./target" ] && [ -s "./target" ]; then
+        # mapfile -t targetfile < ./target
+        while IFS="" read -r line || [ -n "$line" ]
+        do
+            if echo "$line" | grep -qE'^\s'; then
+                targetargs[$index]="${targetargs[$index]} $(echo $line | xargs)"
+            else
+                index=$(($index + 1))
+                targets[$index]="$line"
+            fi
+        done < ./target
     else
-        declare targetfile=("${protonStanza[$(($iProtonV + 1))]}")
-        echo ${targetfile[@]} > ./target
+        echo "${stanza[$Target]}" > ./target
+        targets[1]="${stanza[$Target]}"
+
+        local a="$(($Target + 1))"
+        echo "    ${stanza[@]:$a:$((${#stanza[@]} - $a))}" >> ./target
+        targetargs[1]=" $(echo ${stanza[@]:$a:$((${#stanza[@]} - $a))} | xargs)"
     fi
 
-    [ "$(echo ${#targetfile[*]})" -eq "0" ] && fail 0
+    [ "$(echo ${#targets[*]})" -eq "0" ] && fail 0
 
-    for id in "${!protonStanza[@]}"; do
-        protonStanza[$id]="\"${protonStanza[$id]}\""
+    for i in "${!stanza[@]}"; do
+        stanza[$i]="$(wrap ${stanza[$i]})"
     done
 
-    primaryTarget=$(realpath "${targetfile[0]}" 2>/dev/null) || fail 1 "1"
-    primaryTarget="\"$primaryTarget\""
-    declare -a targets=("'${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))} $primaryTarget ${protonStanza[@]:$((iProtonV + 2))}'")
+    # INJECTION CHECKS FOR ALLOWING WINDOWS PATHS SHOULD BE HERE
 
-    declare pre=(${protonStanza[@]:$iEntrypointB:$(($iProtonV - $iEntrypointB + 1))})
-    if [ "$runType" == "waitforexitandrun" ]; then
-        for id in "${!pre[@]}"; do
-            pre[$id]=$(echo ${pre[$id]} | sed 's/waitforexitand//')
-        done
+    primaryTarget=$(realpath "${targets[1]}" 2>/dev/null) || fail 1 "1"
+    primaryTarget="$(wrap $primaryTarget)"
+
+    declare -a pre=(${stanza[@]:$BeginLaunch:$(($EndLaunch - $BeginLaunch))})
+    declare -a payload=("'${pre[@]} $(filteredTarget 1)'")
+
+    # MODIFY TARGETFILE TO EXECUTION ACCORDING TO NEW DEFINITION
+
+    # FIX UP CAPTURING WAITFOREXITANDRUN ON ENTRYPOINT AND MODIFY AS NECESSARY FOR SECONDARY APPLICATIONS
+
+    if [ "$Mode" -ne -1 ] && [ "${#targets[@]}" -gt 1 ]; then
+        # Modification for all secondary targets
+        pre=(${stanza[$BeginEntry]} $(echo "${stanza[$EntryVerb]}" | sed 's/waitforexitand//') ${stanza[$EndEntry]})
+        if [ "$Mode" -eq 0 ]; then
+            # Modification for secondary targets that use proton
+            pre+=(${stanza[$BeginRunner]} $(echo "${stanza[$ProtonVerb]}" | sed 's/waitforexitand//') ${stanza[$EndRunner]})
+        else
+            # Modification for secondary targets that use SLR or scout-on-runtime
+            pre+=(${stanza[@]:$BeginRunner:$(($EndRunner - $BeginRunner))})
+        fi
     fi
     index=2
-    for entry in "${targetfile[@]:1}"; do
-        entry=$(realpath "$entry" 2>/dev/null) || fail 1 "$index"
-        entry="\"$entry\""
-        targets+=("'${pre[@]} $entry'")
-        let "index++"
+    for entry in "${targets[@]:1}"; do
+        payload+=("'${pre[@]} $(filteredTarget $index)'")
+        index=$(($index + 1))
     done
 
-    launchStanza+=("${protonStanza[@]:$iReaperB:$(($iReaperE - $iReaperB + 1))}")
-    launchStanza+=("${protonStanza[@]:$iLaunchWrapperB:$(($iLaunchWrapperE - $iLaunchWrapperB + 1))}")
-    launchStanza+=("\"$(dirname "$0")/$(basename "$0")\"" "\"execute\"" ${targets[@]})
+    declare launchStanza=("${stanza[@]:$BeginLaunchPre:$(($EndLaunchPre - $BeginLaunchPre))}")
+    launchStanza+=("\"$(dirname "$0")/$(basename "$0")\"" "\"execute\"" ${payload[@]})
 }
 
-dissect && tinker
-eval "${launchStanza[@]}"
+Mode=$(slice)
+tinker
+echo "${launchStanza[@]}"
+#eval "${launchStanza[@]}"
