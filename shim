@@ -67,18 +67,16 @@ execute() {
 }
 
 [ "$1" == "execute" ] && execute "${@:2}"
-
 declare -a stanza launchStanza
 for argument in "$@"; do
     stanza+=("$argument")
 done
 
-find() {
+search() {
     echo ${stanza[$index]} | grep -qE "$1" && return 0 || return 1
 }
 
 slice() {
-    local mode=""
     local stage=0
     local state=a
 
@@ -91,11 +89,11 @@ slice() {
             # if Steam APPID becomes important for some reason, it should be checked for in stage 0
             case "${state}" in
               'a')
-                if find '.+reaper$'; then
+                if search '.+reaper$'; then
                     BeginLaunchPre=$index
                     BeginReaper=$index
                     state="b"
-                elif find '.+steam-launch-wrapper$'; then
+                elif search '.+steam-launch-wrapper$'; then
                     BeginLaunchPre=$index
                     BeginSteamLaunch=$index
                     state="c"
@@ -103,42 +101,42 @@ slice() {
                 ;;
 
               'b')
-                find '^--$' &&
+                search '^--$' &&
                 EndReaper=$index &&
                 state="d"
                 ;;
 
               'c')
-                find '^--$' &&
+                search '^--$' &&
                 EndSteamLaunch=$index &&
                 state="e"
                 ;;
 
               'd')
-                find '.+steam-launch-wrapper$' &&
+                search '.+steam-launch-wrapper$' &&
                 BeginSteamLaunch=$index &&
                 state="f"
                 ;;
 
               'e')
-                find '.+reaper$' &&
+                search '.+reaper$' &&
                 BeginReaper=$index &&
                 state="g"
                 ;;
 
               'f')
-                find '^--$' &&
+                search '^--$' &&
                 EndSteamLaunch=$index &&
                 EndLaunchPre=$index &&
                 stage=1 &&
-                tate="a"
+                state="a"
                 ;;
 
               'g')
-                find '^--$' &&
+                search '^--$' &&
                 EndReaper=$index &&
                 EndLaunchPre=$index &&
-                state=1 &&
+                stage=1 &&
                 state="a"
                 ;;
             esac
@@ -150,46 +148,46 @@ slice() {
 
             case "${state}" in
               'a')
-                if find '.+_v2-entry-point$'; then
+                if search '.+_v2-entry-point$'; then
                     BeginEntry=$index
                     BeginLaunch=$index
                     state="b"
 
                     # detect runtime host version
-                    find 'soldier'"'"'\/_v2-entry-point$' && mode=2 ||
-                    find 'sniper'"'"'\/_v2-entry-point$' && mode=3 ||
-                    mode=1
+                    search 'soldier'"'"'/_v2-entry-point$' && Mode=2 ||
+                    search 'sniper'"'"'/_v2-entry-point$' && Mode=3 ||
+                    Mode=1
 
-                elif find '.+scout-legacy$'; then
+                elif search '.+scout-legacy$'; then
                     BeginEntry=$index
                     EndEntry=$index
                     BeginLaunch=$index
                     EndLaunch=$index
                     Target=$(($index + 1))
-                    mode=-1
+                    Mode=-1
                     stage=2
                 fi
                 ;;
               'b')
                 # obtain entry verb location
-                find '^--verb=(waitforexitand)?run$' &&
+                search '^--verb=(waitforexitand)?run$' &&
                 EntryVerb=$index &&
                 state="c"
                 ;;
               'c')
-                find '^--$' &&
+                search '^--$' &&
                 EndEntry=$index &&
                 EndLaunch=$index &&
                 state="d"
                 ;;
               'd')
                 # sort out proton from, slr, scout-on-x forward-compatibiltiy
-                if find '.+\/proton$'; then
-                    mode=0
+                if search '.+/proton$'; then
+                    Mode=0
                     state="e"
                     BeginRunner=$index
-                elif find '.+\/scout-on-[a-z]+(-entry-point-v2)?$'; then
-                    mode=$(($mode * -1))
+                elif search '.+/scout-on-[a-z]+(-entry-point-v2)?$'; then
+                    Mode=$(($Mode * -1))
                     state="f"
                     BeginRunner=$index
                 else
@@ -218,7 +216,7 @@ slice() {
                 stage=2
                 ;;
               'f')
-                find '^--$' &&
+                search '^--$' &&
                 EndRunner=$index &&
                 EndLaunch=$index &&
                 Target=$(($index + 1)) &&
@@ -227,12 +225,11 @@ slice() {
             esac
             ;;
           '2')
-            return $mode
+            return 0
             ;;
         esac
     done
-
-    fail 2 # fail if mode was not returned (reaching stage 2)
+    fail 2 # fail if not 0 returned (reaching stage 2)
 }
 
 wrap() {
@@ -240,9 +237,13 @@ wrap() {
 }
 
 filteredTarget() {
-    local t=$(realpath "${targets[$1]}" 2>/dev/null) || fail 1 "$id"
-    t=$(wrap $t)
-    echo "$t ${targetargs[$1]}"
+    local x=$(realpath "${targets[$1]}" 2>/dev/null) || fail 1 "$id"
+    x=$(wrap $x)
+    local args=""
+    for arg in "${targetargs[$1]}"; do
+        args+="$args $(wrap $arg)"
+    done
+    echo "$x $args"
 }
 
 tinker() {
@@ -254,7 +255,7 @@ tinker() {
         # mapfile -t targetfile < ./target
         while IFS="" read -r line || [ -n "$line" ]
         do
-            if echo "$line" | grep -qE'^\s'; then
+            if echo "$line" | grep -qE '^\s'; then
                 targetargs[$index]="${targetargs[$index]} $(echo $line | xargs)"
             else
                 index=$(($index + 1))
@@ -262,6 +263,7 @@ tinker() {
             fi
         done < ./target
     else
+        echo "target1: $Target"
         echo "${stanza[$Target]}" > ./target
         targets[1]="${stanza[$Target]}"
 
@@ -284,10 +286,6 @@ tinker() {
     declare -a pre=(${stanza[@]:$BeginLaunch:$(($EndLaunch - $BeginLaunch))})
     declare -a payload=("'${pre[@]} $(filteredTarget 1)'")
 
-    # MODIFY TARGETFILE TO EXECUTION ACCORDING TO NEW DEFINITION
-
-    # FIX UP CAPTURING WAITFOREXITANDRUN ON ENTRYPOINT AND MODIFY AS NECESSARY FOR SECONDARY APPLICATIONS
-
     if [ "$Mode" -ne -1 ] && [ "${#targets[@]}" -gt 1 ]; then
         # Modification for all secondary targets
         pre=(${stanza[$BeginEntry]} $(echo "${stanza[$EntryVerb]}" | sed 's/waitforexitand//') ${stanza[$EndEntry]})
@@ -300,16 +298,18 @@ tinker() {
         fi
     fi
     index=2
-    for entry in "${targets[@]:1}"; do
+    for entry in "${targets[@]:2}"; do
         payload+=("'${pre[@]} $(filteredTarget $index)'")
         index=$(($index + 1))
     done
 
-    declare launchStanza=("${stanza[@]:$BeginLaunchPre:$(($EndLaunchPre - $BeginLaunchPre))}")
+    launchStanza=("${stanza[@]:$BeginLaunchPre:$(($EndLaunchPre - $BeginLaunchPre + 1))}")
     launchStanza+=("\"$(dirname "$0")/$(basename "$0")\"" "\"execute\"" ${payload[@]})
 }
 
-Mode=$(slice)
+slice
+echo "${stanza[@]}"
 tinker
+
 echo "${launchStanza[@]}"
-#eval "${launchStanza[@]}"
+eval "${launchStanza[@]}"
