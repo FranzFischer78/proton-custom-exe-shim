@@ -1,5 +1,9 @@
 # Proton Custom Executable Shim
 
+## Important Note:
+
+This is a fork of https://gitlab.com/jrgd/proton-custom-exe-shim in case any changes are required to better target the HModLoader environment.
+
 ## What is This?
 
 The file 'shim' is a bash script that allows for custom injection of EXE binaries into Proton games through Steam *without* having to circumvent the name of the target executable or launch outside of Steam in any capacity.
